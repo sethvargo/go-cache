@@ -7,20 +7,20 @@
 // In addition to the standard Get and Set functions, there is also a
 // package-level Fetch function which acts as a write-through operation:
 //
-//     lru := cache.NewLRU[string, string](15)
+//	lru := cache.NewLRU[string, string](15)
 //
-//     v, err := cache.Fetch(lru, "foo", func() (string, error)) {
-//       return "bar", nil
-//     }
-//     if err != nil {
-//       // TODO: handle error
-//     }
-//     fmt.Println(v) // Output: bar
+//	v, err := cache.Fetch(lru, "foo", func() (string, error)) {
+//	  return "bar", nil
+//	}
+//	if err != nil {
+//	  // TODO: handle error
+//	}
+//	fmt.Println(v) // Output: bar
 //
 // By default, none of the implementations are safe for concurrent use. To make
 // a cache as safe for concurrent use, wrap it in the sync cache:
 //
-//     lruSync := cache.NewSync[string, string](cache.NewLRU[string, string](15))
+//	lruSync := cache.NewSync[string, string](cache.NewLRU[string, string](15))
 //
 // Unfortunately Go does not currently infer the type constraint from the input,
 // so you must declare it twice.
