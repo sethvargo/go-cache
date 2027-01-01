@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -122,6 +123,81 @@ func TestTTL_Set(t *testing.T) {
 			t.Errorf("expected %#v to be evicted", v)
 		}
 	})
+
+	resets := []struct {
+		name string
+		keys []string
+	}{
+		{
+			name: "resets_only_entry",
+			keys: []string{"foo", "foo"},
+		},
+		{
+			name: "resets_head",
+			keys: []string{"foo", "bar", "baz", "foo"},
+		},
+		{
+			name: "resets_middle",
+			keys: []string{"foo", "bar", "baz", "bar"},
+		},
+		{
+			name: "resets_tail",
+			keys: []string{"foo", "bar", "baz", "baz"},
+		},
+	}
+
+	for _, tc := range resets {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				cache := NewTTL[string, int](time.Minute)
+				defer cache.Stop()
+
+				// Set the last key after the others are halfway to expiring.
+				last := len(tc.keys) - 1
+				for i, key := range tc.keys[:last] {
+					cache.Set(key, i)
+				}
+				time.Sleep(30 * time.Second)
+				cache.Set(tc.keys[last], last)
+
+				// The sweep removes every entry except the one that was set again.
+				time.Sleep(50 * time.Second)
+				synctest.Wait()
+
+				if got, want := cacheLen(cache), 1; got != want {
+					t.Errorf("expected %d to be %d", got, want)
+				}
+				if got, want := mustGet(t, cache, tc.keys[last]), last; got != want {
+					t.Errorf("expected %d to be %d", got, want)
+				}
+
+				time.Sleep(time.Minute)
+				synctest.Wait()
+
+				if got, want := cacheLen(cache), 0; got != want {
+					t.Errorf("expected %d to be %d", got, want)
+				}
+			})
+		})
+	}
+}
+
+func cacheLen(c *TTL[string, int]) int {
+	c.lock.RLock()
+	defer c.lock.RUnlock()
+	return len(c.cache)
+}
+
+func mustGet(tb testing.TB, c *TTL[string, int], key string) int {
+	tb.Helper()
+
+	v, ok := c.Get(key)
+	if !ok {
+		tb.Fatalf("expected %q to be cached", key)
+	}
+	return v
 }
 
 func TestTTL_Fetch(t *testing.T) {
