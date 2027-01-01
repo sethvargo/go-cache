@@ -108,16 +108,8 @@ func (l *TTL[K, V]) set(key K, val V, now time.Time) {
 	node.value = val
 	node.expiresAt = ptrTo(now.Add(l.ttl))
 
-	// If this is the first entry in the cache, update the head.
-	if l.head == nil {
-		l.head = node
-	}
-
-	// This entry is new, so add it to the end of the list.
-	if l.tail != nil {
-		l.tail.next = node
-	}
-	l.tail = node
+	// The list is ordered by expiration, and this entry now expires last.
+	l.moveToTail(node)
 }
 
 // Fetch retrieves the cached value. If the value does not exist, the FetchFunc
@@ -174,11 +166,42 @@ func (l *TTL[K, V]) Stop() {
 	for node != nil {
 		node.key = zeroK
 		node.value = zeroV
+		node.prev = nil
 		node, node.next = node.next, nil
 	}
 
 	l.head = nil
 	l.tail = nil
+}
+
+// moveToTail moves the given node to the end (tail) of the linked list.
+func (l *TTL[K, V]) moveToTail(node *ttlListItem[K, V]) {
+	if node == l.tail {
+		return
+	}
+
+	if node == l.head {
+		l.head = node.next
+	}
+
+	if node.prev != nil {
+		node.prev.next = node.next
+	}
+
+	if node.next != nil {
+		node.next.prev = node.prev
+	}
+
+	if l.tail != nil {
+		l.tail.next = node
+	}
+	node.next = nil
+	node.prev = l.tail
+	l.tail = node
+
+	if l.head == nil {
+		l.head = node
+	}
 }
 
 // isStopped is a helper for checking if the queue is stopped.
@@ -230,6 +253,8 @@ func (l *TTL[K, V]) start(sweep time.Duration) {
 				l.head = node
 				if node == nil {
 					l.tail = nil
+				} else {
+					node.prev = nil
 				}
 			}()
 		}
@@ -238,8 +263,8 @@ func (l *TTL[K, V]) start(sweep time.Duration) {
 
 // ttlListItem represents an entry in the linked list.
 type ttlListItem[K comparable, V any] struct {
-	next      *ttlListItem[K, V]
-	key       *K
-	value     V
-	expiresAt *time.Time
+	prev, next *ttlListItem[K, V]
+	key        *K
+	value      V
+	expiresAt  *time.Time
 }

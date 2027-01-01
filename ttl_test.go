@@ -2,8 +2,11 @@ package cache
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -83,6 +86,69 @@ func TestTTL_Get(t *testing.T) {
 
 func TestTTL_Set(t *testing.T) {
 	t.Parallel()
+
+	cases := []struct {
+		name  string
+		keys  []string
+		reset string
+	}{
+		{
+			name:  "reset_only_entry",
+			keys:  []string{"foo"},
+			reset: "foo",
+		},
+		{
+			name:  "reset_head",
+			keys:  []string{"foo", "bar", "baz"},
+			reset: "foo",
+		},
+		{
+			name:  "reset_middle",
+			keys:  []string{"foo", "bar", "baz"},
+			reset: "bar",
+		},
+		{
+			name:  "reset_tail",
+			keys:  []string{"foo", "bar", "baz"},
+			reset: "baz",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				cache := NewTTL[string, int](time.Minute)
+				defer cache.Stop()
+
+				for _, key := range tc.keys {
+					cache.Set(key, 1)
+				}
+				time.Sleep(30 * time.Second)
+				cache.Set(tc.reset, 2)
+
+				// The original entries have expired, but the reset one hasn't.
+				time.Sleep(50 * time.Second)
+				synctest.Wait()
+
+				if got, want := testTTLKeys(t, cache), []string{tc.reset}; !slices.Equal(got, want) {
+					t.Errorf("expected %q to be %q", got, want)
+				}
+				got, _ := cache.Get(tc.reset)
+				if want := 2; got != want {
+					t.Errorf("expected %d to be %d", got, want)
+				}
+
+				time.Sleep(time.Minute)
+				synctest.Wait()
+
+				if got, want := testTTLKeys(t, cache), []string{}; !slices.Equal(got, want) {
+					t.Errorf("expected %q to be %q", got, want)
+				}
+			})
+		})
+	}
 
 	t.Run("sets", func(t *testing.T) {
 		t.Parallel()
@@ -227,4 +293,14 @@ func TestTTL_Stop(t *testing.T) {
 		cache.Set("foo", 5)
 		t.Errorf("did not panic")
 	})
+}
+
+// testTTLKeys returns the keys still stored in the cache, including expired
+// ones that haven't been swept.
+func testTTLKeys(tb testing.TB, c *TTL[string, int]) []string {
+	tb.Helper()
+
+	c.lock.RLock()
+	defer c.lock.RUnlock()
+	return slices.Sorted(maps.Keys(c.cache))
 }
